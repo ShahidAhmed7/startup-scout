@@ -17,6 +17,8 @@ defaults:
   user_agent: "StartupScout/0.1 (private news digest; polite RSS reader)"
   lookback_hours: 36
   min_seconds_between_requests_same_host: 1.0
+  # Google News rate-limits one server asking 11 searches a second apart (429 on 3 of 5 mornings, late Nov 2026).
+  seconds_between_requests_by_host: {news.google.com: 6.0}
   timeout_seconds: 20
 
 sources:
@@ -26,7 +28,10 @@ sources:
      note: "Unofficial, rebuilt daily from YC's directory. Diff batches/<batch>.json against yesterday to find new companies."}
   - {id: hn_launch, name: "Launch HN (Algolia)", kind: api, region: usa, role: funding, priority: high, status: active,
      url: "https://hn.algolia.com/api/v1/search_by_date?query=%22Launch%20HN%22&tags=story&hitsPerPage=50",
-     note: "Points = buzz signal."}
+     note: "Points = buzz signal. Rare since late 2026 (1 a week); YC companies now launch on Launch YC."}
+  - {id: yc_launches, name: "Launch YC (ycombinator.com/launches)", kind: api, region: usa, role: funding, priority: high,
+     status: active, url: "https://www.ycombinator.com/launches",
+     note: "Added 2026-12-01. JSON to plain readers; ~1-15 YC company launches a day with the founders' write-up."}
   - {id: techcrunch_venture, name: "TechCrunch Venture", kind: rss, region: usa, role: funding, priority: high, status: active,
      url: "https://techcrunch.com/category/venture/feed/"}
   - {id: techcrunch_startups, name: "TechCrunch Startups", kind: rss, region: usa, role: funding, priority: high, status: active,
@@ -199,7 +204,13 @@ sources:
   - {id: gnews_usa, name: "Google News: US startup rounds", kind: gnews, region: usa, role: funding, priority: high, status: active,
      url: 'startup raises ("seed round" OR "series a" OR "pre-seed") when:1d'}
   - {id: gnews_yc, name: "Google News: Y Combinator startups", kind: gnews, region: usa, role: funding, priority: high, status: active,
-     url: '"Y Combinator" startup raises when:1d'}
+     url: '("Y Combinator" OR "YC-backed" OR "YC backed") (raises OR funding OR launches) when:1d'}
+  - {id: gnews_usa_growth, name: "Google News: US Series B/C rounds", kind: gnews, region: usa, role: funding, priority: high,
+     status: active, url: 'startup raises ("series b" OR "series c") million when:1d',
+     note: "Added 2026-12-01: US supply leaned on one search that misses later rounds."}
+  - {id: prnewswire_vc, name: "PR Newswire: venture capital", kind: rss, region: usa, role: funding, priority: high,
+     status: active, url: "https://www.prnewswire.com/rss/financial-services-latest-news/venture-capital-list.rss",
+     note: "Added 2026-12-01: funding press releases, mostly US, ~5-7 a day."}
   # Service-first track (2026-11-22): funded companies that do the work for clients with AI and software
   # ("full-stack AI" / "AI-native agency" in investors' words), in any industry.
   - {id: gnews_ai_native_services, name: "Google News: AI-native service companies", kind: gnews, region: global, role: funding, priority: normal, status: active,

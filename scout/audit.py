@@ -102,7 +102,7 @@ def code_checks(conn, day):
                 pick_issues.append(c["title"] + ": unknown product picked")
             if len(c["body"]) > 1024:
                 pick_issues.append(c["title"] + ": body exceeds 1024")
-            if d.get("fact_gate_fields") != ["what_they_do", "evidence"]:
+            if not {"what_they_do", "evidence"} <= set(d.get("fact_gate_fields") or []):
                 pick_issues.append(c["title"] + ": fact gate fields missing")
             allowed = {r["url"] for r in d.get("research", {}).get("search_bd", [])}
             if any(comp["url"] not in allowed for comp in d.get("competitors", [])):

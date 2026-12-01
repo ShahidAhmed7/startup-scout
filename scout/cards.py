@@ -12,7 +12,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from scout.llm import prompts, run as ai
-from scout.search import format_results, homepage_text, web_search
+from scout.search import format_results, guess_website, homepage_text, site_pages, web_search
 from scout.whatsapp.formats import LIMITS, clip, numbered_lines
 from scout.markets import MARKETS, CONCEPT, PLAY, LABEL, CARD_HEADING, PROMPT_NAME, present
 
@@ -55,12 +55,21 @@ def research(conn, f: dict) -> dict:
             bd_unique.append(r)
     fail = web_search(conn, f'"{s["name"]}" shut down')
     home_url = s["website"] or (f"https://{s['domain']}" if s["domain"] else None)
+    guessed = False
+    if not home_url:  # news without a link: look for a site that carries the company's name
+        home_url = guess_website(conn, s["name"], s.get("category") or "")
+        guessed = bool(home_url)
+    if guessed and not same_business(homepage_text(conn, home_url), s.get("description") or "",
+                                     s.get("category") or ""):
+        home_url, guessed = None, False  # a namesake: better no website than the wrong company
     return {
         "phrase": phrase,
         "search_bd": bd_unique[:8],
         "search_fail": fail[:5],
         "homepage_url": home_url,
+        "homepage_guessed": guessed,
         "homepage": homepage_text(conn, home_url),
+        "site_pages": site_pages(conn, home_url),
     }
 
 
@@ -107,8 +116,33 @@ def material_text(f: dict, res: dict) -> str:
     return (
         f"STARTUP FACTS:\n{_facts_text(f)}\n\nNEWS:\n{news or '(none)'}\n\n"
         f"HOMEPAGE ({res.get('homepage_url') or 'not available'}):\n{(res.get('homepage') or 'unknown')[:5000]}\n\n"
-        f"WEB SEARCH RESULTS:\n{format_results(res.get('search_bd', []))}"
+        + _pages_text(res)
+        + f"WEB SEARCH RESULTS:\n{format_results(res.get('search_bd', []))}"
     )
+
+
+_STOP = {"about", "their", "which", "while", "through", "across", "platform", "company", "startup", "provides",
+         "offers", "operates", "builds", "develops", "based", "solutions", "services", "products", "using", "users",
+         "customers", "businesses", "global", "online", "software", "technology", "powered", "helps", "other"}
+
+
+def same_business(page: str, description: str, category: str = "") -> bool:
+    """A guessed homepage must talk about what the news says the company does: 2+ shared content words."""
+    words = {w for w in re.findall(r"[a-z]{5,}", f"{description} {category}".lower()) if w not in _STOP}
+    text = (page or "").lower()
+    if not text:
+        return False
+    if len(words) < 2:
+        return True  # nothing to compare with; the exact-name rule already applied
+    return sum(1 for w in words if w[:6] in text) >= 2
+
+
+def _pages_text(res: dict) -> str:
+    pages = res.get("site_pages") or []
+    if not pages:
+        return ""
+    return "MORE PAGES FROM THE COMPANY WEBSITE:\n" + "\n\n".join(
+        f"[{p['url']}]\n{p['text']}" for p in pages) + "\n\n"
 
 
 _COMMON = {
@@ -195,7 +229,13 @@ _SENT_END = re.compile(
 )
 
 
-_REMARK = re.compile(r"\b(the material|the sources?|not (?:stated|available|provided|given)|unknown)\b", re.I)
+# Writer remarks about its own inputs are not facts: "the homepage was unavailable", "news reports do not specify".
+_REMARK = re.compile(
+    r"\b(the material|the sources?|not (?:stated|available|provided|given|specified|disclosed|mentioned)|unknown"
+    r"|unavailable|(?:do|does|did) not (?:specify|say|mention|describe|state|list|disclose|detail|provide)"
+    r"|no (?:further|additional|other|more) (?:details|information|product details)"
+    r"|(?:its|the|company) homepage|news reports?)\b", re.I)
+PROFILE_FIELDS = ("what_they_do", "how_it_works", "customers", "business_model", "team_and_traction", "funding")
 
 
 def sentences(text: str) -> list[str]:
@@ -207,6 +247,22 @@ def fact_gate(
 ) -> tuple[dict, list[str]]:
     """Exact check (no AI): in the factual sections, drop sentences whose numbers/names aren't in the material."""
     fixed, removed = dict(card), []
+    if isinstance(card.get("profile"), dict):
+        prof = {}
+        for field in PROFILE_FIELDS:
+            keep = []
+            for sent in sentences(card["profile"].get(field) or ""):
+                bad = unsupported_anchors(sent, material, own_name)
+                if bad:
+                    removed.append(f"profile.{field}: {sent} (not in sources: {', '.join(bad)})")
+                elif _REMARK.search(sent):
+                    continue  # "unknown" or a remark about the material: not a fact, not shown
+                else:
+                    keep.append(sent)
+            prof[field] = " ".join(keep) or "unknown"
+        if prof["what_they_do"] == "unknown" and fallback_what:
+            prof["what_they_do"] = fallback_what
+        fixed["profile"] = prof
     for field in ("what_they_do", "evidence" if "evidence" in card else "why_funded"):
         keep = []
         for sent in sentences(card.get(field) or ""):
@@ -239,6 +295,7 @@ def card_prompt_for(f: dict, res: dict, market: str) -> tuple[str, set[str], set
             "news": news or "(none)",
             "homepage_url": res["homepage_url"],
             "homepage": res["homepage"][:5000],
+            "more_website_pages": res.get("site_pages") or [],
             "search": format_results(res["search_bd"]),
         }
     )
@@ -247,6 +304,7 @@ def card_prompt_for(f: dict, res: dict, market: str) -> tuple[str, set[str], set
     )
     if res["homepage"] and res["homepage_url"]:
         allowed_sources.add(res["homepage_url"])
+    allowed_sources |= {p["url"] for p in res.get("site_pages") or []}
     search_urls = {r["url"] for r in res["search_bd"]}
     return p, allowed_sources | search_urls, search_urls
 
@@ -309,6 +367,50 @@ DIM_ORDER = {
 }
 
 
+def _first_sentence(text: str, n: int) -> str:
+    """One sentence within n characters: cut at a clause boundary (comma, "and", "with") before a word cut."""
+    if len(text) <= n:
+        return text
+    head = text[: n - 1]
+    for sep in (", ", "; ", " and ", " with ", " that ", " which "):
+        i = head.rfind(sep)
+        if i >= n // 2:
+            return head[:i].rstrip(" ,;") + "."
+    return clip(text, n)
+
+
+PROFILE_HEADINGS = {
+    "what_they_do": "What they do",
+    "how_it_works": "How it works",
+    "customers": "Customers",
+    "business_model": "How they make money",
+    "team_and_traction": "Team and traction",
+    "funding": "Funding",
+}
+
+
+def profile_text(f: dict, data: dict) -> str:
+    """The "About the startup" message sent before a card: what the funded company is and how it works."""
+    prof = data.get("profile") or {}
+    shown = [(PROFILE_HEADINGS[k], prof[k]) for k in PROFILE_FIELDS
+             if (prof.get(k) or "").strip() and prof[k].strip().lower() != "unknown"]
+    if not shown:
+        return ""
+    s = f["startup"]
+    res = data.get("research") or {}
+    site = res.get("homepage_url") if res.get("homepage") else None
+    head = f"*About {s['name']}*"
+    if site:
+        head += f"\n{site.removeprefix('https://').removeprefix('http://').rstrip('/')}"
+    pages = len(res.get("site_pages") or []) + (1 if site else 0)
+    news = len(f.get("items") or [])
+    basis = " and ".join(x for x in (
+        f"{pages} page{'s' if pages != 1 else ''} of their website" if pages else "",
+        f"{news} news article{'s' if news != 1 else ''}" if news else "") if x)
+    body = "\n\n".join(f"*{h}*\n{t}" for h, t in shown)
+    return f"{head}\n\n{body}" + (f"\n\n_From {basis}._" if basis else "")
+
+
 def card_text(f, data, model_id, today, new_round=False):
     s, r, sc = f["startup"], f["round"], f["score"]
     j = data.get("scores_snapshot") or sc["scores_json"]
@@ -331,12 +433,14 @@ def card_text(f, data, model_id, today, new_round=False):
     place = place_label(s["country"], s.get("region"))
     head = f"{clip(place, 40)} · {clip(round_txt, 70)} · announced {announced}\n{score_line(j)}"
     # What the funded startup itself does (fact-gated), so the adapted idea has its source.
-    what = (data.get("what_they_do") or "").strip()
+    what = ((data.get("profile") or {}).get("what_they_do") or data.get("what_they_do") or "").strip()
     if not what or what.lower() == "unknown":
         what = (s.get("description") or "").strip()
     # Writer remarks about its own inputs ("No company homepage was available in the material") are not facts.
     said = [x for x in sentences(what) if not _REMARK.search(x)]
-    startup = clip(said[0], 170) if said and what.lower() != "unknown" else ""
+    if not said:  # e.g. only a remark about the material: use the description from the news instead
+        said = [x for x in sentences(s.get("description") or "") if not _REMARK.search(x)]
+    startup = _first_sentence(said[0], 200) if said else ""
     label = CARD_HEADING[market]
     risk = data["main_risk"]
 
@@ -365,7 +469,8 @@ def card_text(f, data, model_id, today, new_round=False):
     return text
 
 
-def full_analysis(card, deep=None, include_model=False):
+def full_analysis(card, deep=None, include_model=False, profile=True):
+    """profile=False when the "About" message was already sent with the card (WhatsApp More)."""
     d = card.get("data_json") or {}
     if d.get("schema_version") != 2:
         return card["body"]
@@ -373,9 +478,18 @@ def full_analysis(card, deep=None, include_model=False):
     dims = j["dimensions"]
     u = d.get("research_update") or {}
     lines = [f"*{card['title']}: full analysis*", score_line(j)]
+    prof = d.get("profile") or {}
+    known = [(PROFILE_HEADINGS[k], prof[k]) for k in PROFILE_FIELDS
+             if (prof.get(k) or "").strip() and prof[k].strip().lower() != "unknown"]
+    if known and profile:
+        for title, text in known:
+            lines += ["", f"*{title}*", text]
+    elif known:
+        lines += ["", "*What they do*", prof.get("what_they_do") or "unknown"]
+    else:
+        lines += ["", "*What they do*", d.get("what_they_do") or "unknown",
+                  "", "*Evidence*", d.get("evidence") or "unknown"]
     for title, key in [
-        ("What they do", "what_they_do"),
-        ("Evidence", "evidence"),
         ("In Bangladesh", "bangladesh_play"),
         ("Abroad from Bangladesh", "global_play"),
         ("Service from Bangladesh", "service_play"),
@@ -576,7 +690,7 @@ def write_cards(
         data["scores_before_research"] = f["score"]["scores_json"]
         data["scores_snapshot"] = updated
         data["research_update"] = change
-        data["fact_gate_fields"] = ["what_they_do", "evidence"]
+        data["fact_gate_fields"] = ["what_they_do", "evidence"] + [f"profile.{k}" for k in PROFILE_FIELDS]
         data["writer_material"] = material_text(f, res)
         data["fact_gate_removed"] = removed
         data["research"] = {
@@ -584,7 +698,9 @@ def write_cards(
             "search_bd": res["search_bd"],
             "search_fail": res["search_fail"],
             "homepage_url": res["homepage_url"],
+            "homepage_guessed": res.get("homepage_guessed", False),
             "homepage": res["homepage"],
+            "site_pages": res.get("site_pages") or [],
         }
         text = card_text(
             f,

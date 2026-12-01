@@ -112,9 +112,13 @@ def open_card(conn, card_id: int) -> None:
         "update owner_state set last_opened_card_id = %s where id = 1", (card_id,)
     )
     if (c.get("data_json") or {}).get("schema_version") == 2:
+        from scout.cards import facts_for, profile_text
+
+        # What the funded startup is and how it works, first; then the opportunity card with its buttons.
+        about = profile_text(facts_for(conn, c["startup_id"]), c["data_json"])
         outbox.send_now(
             conn,
-            [
+            (outbox.text(about) if about else []) + [
                 buttons_payload(
                     "",
                     c["body"],

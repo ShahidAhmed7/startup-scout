@@ -40,13 +40,13 @@
 
 ### Discover
 <table>
-<tr><td width="50%" valign="top"><b>Daily intelligence briefing</b><br>A morning WhatsApp digest with the strongest local opportunities, the strongest opportunities to sell abroad, extra ideas from other industries and a snapshot of what was funded worldwide overnight.</td><td width="50%" valign="top"><b>Global coverage</b><br>Y Combinator and the US, Europe, India, Pakistan, the Middle East, Africa, Southeast Asia, China and Bangladesh. Non-English sources are translated automatically.</td></tr>
+<tr><td width="50%" valign="top"><b>Daily intelligence briefing</b><br>A morning WhatsApp digest with the strongest local opportunities, the strongest opportunities to sell abroad, extra ideas from other industries and a snapshot of what was funded worldwide overnight.</td><td width="50%" valign="top"><b>Global coverage</b><br>Y Combinator (directory and the Launch YC board) and the US, Europe, India, Pakistan, the Middle East, Africa, Southeast Asia, China and Bangladesh. Non-English sources are translated automatically.</td></tr>
 <tr><td width="50%" valign="top"><b>Balanced results</b><br>Picks come from different industries, with a cap on AI-first companies, so the list reflects the whole market rather than one trend.</td><td width="50%" valign="top"><b>Watchlists and alerts</b><br>Follow a sector, stage, country or company and get notified only when something new happens.</td></tr>
 </table>
 
 ### Decide
 <table>
-<tr><td width="50%" valign="top"><b>Opportunity cards</b><br>A concise brief for every pick: what the company does, why investors backed it, the Bangladesh version, the global angle, the AI angle and what it takes to launch. Save, Skip and More are attached to the short card; More opens the evidence, score reasons and a 30-day validation plan.</td><td width="50%" valign="top"><b>Three-track scoring</b><br>Every startup is scored for the Bangladeshi market, for global sales from Bangladesh, and as a service business run from Bangladesh: demand, adoption readiness, competition, regulation, economics, remote delivery, cost advantage, trust, reachability and repeatable revenue. Code computes weighted market scores. Capital, build type, team size and licence route are shown separately.</td></tr>
+<tr><td width="50%" valign="top"><b>Opportunity cards</b><br>Each pick opens with a fact-checked profile of the funded startup, read from its website and the news: what it does, how it works, its customers, how it makes money, team, traction and funding. Then a concise brief: the Bangladesh version, the global angle, the AI angle and what it takes to launch. Save, Skip and More are attached to the short card; More opens the evidence, score reasons and a 30-day validation plan.</td><td width="50%" valign="top"><b>Three-track scoring</b><br>Every startup is scored for the Bangladeshi market, for global sales from Bangladesh, and as a service business run from Bangladesh: demand, adoption readiness, competition, regulation, economics, remote delivery, cost advantage, trust, reachability and repeatable revenue. Code computes weighted market scores. Capital, build type, team size and licence route are shown separately.</td></tr>
 <tr><td width="50%" valign="top"><b>On-demand deep dives</b><br>Local competitors, comparable startups that failed and why, a revenue model with pricing in taka, key risks and a first-week plan.</td><td width="50%" valign="top"><b>Verified facts only</b><br>Every name and figure is checked against the sources the system actually read. Anything unverified is removed or marked unknown.</td></tr>
 </table>
 
@@ -161,7 +161,7 @@ Every stage is automated; AI is used only where judgement is needed, and two saf
                                       ▼
   ┌──────────────────────────────────────────────────────────────────────┐
   │ RESEARCH     live search for local competitors and past failures,    │
-  │              company homepages                                       │
+  │              the company website (homepage + product, pricing, about)│
   └───────────────────────────────────┬──────────────────────────────────┘
                                       ▼
   ┌──────────────────────────────────────────────────────────────────────┐

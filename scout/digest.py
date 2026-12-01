@@ -131,7 +131,7 @@ def funding_snapshot(conn, since) -> str:
     if cats:
         line += ". Busy: " + ", ".join(f"{k} {v}" for k, v in cats.most_common(3))
     if yc:
-        line += f". Plus {len(yc)} new YC companies"
+        line += f". Plus {len(yc)} new YC compan{'y' if len(yc) == 1 else 'ies'}"
     return line + "."
 
 

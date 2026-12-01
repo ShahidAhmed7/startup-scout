@@ -31,6 +31,10 @@ def connect(autocommit: bool = True) -> psycopg.Connection:
         application_name="startup-scout",
     )
     conn.execute(f"set search_path to {SCHEMA}, public, extensions")
+    # If the pooler drops our side mid-transaction (seen 2026-12-01 in a rollback-only dry run), the server kept
+    # the transaction and its locks open with no limit; tomorrow's run would have waited on them. End such
+    # abandoned transactions after 30 minutes (a dry run can sit idle a few minutes while models answer).
+    conn.execute("set idle_in_transaction_session_timeout = '30min'")
     return conn
 
 

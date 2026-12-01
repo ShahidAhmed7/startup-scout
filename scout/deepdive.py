@@ -67,7 +67,7 @@ def deep_dive(conn, card_id):
         removed.extend(field + ": " + flag for flag in flags)
     d["fact_gate_removed"] = removed
     d["research"] = {"search_bd": bd, "search_fail": fail, "search_abroad": abroad}
-    text = full_analysis(card, d)
+    text = full_analysis(card, d, profile=False)  # the About message came with the card
     if (card["data_json"] or {}).get("schema_version") != 2:
         text += "\n\n*Deep dive*\n" + "\n\n".join(
             "\n".join(d[k]) if isinstance(d[k], list) else d[k]

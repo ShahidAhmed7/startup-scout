@@ -294,8 +294,11 @@ def print_dry(conn, run_date) -> None:
             print(f"  • {r['title']}  —  {r.get('description', '')}")
     print(f"\n(button: {data['button']})")
     for cid in d["card_ids"]:
-        c = conn.execute("select body from cards where id = %s", (cid,)).fetchone()
+        c = conn.execute("select body, startup_id, data_json from cards where id = %s", (cid,)).fetchone()
         print("\n" + "=" * 70 + f"\nCARD {cid}\n" + "=" * 70)
+        about = cards_mod.profile_text(cards_mod.facts_for(conn, c["startup_id"]), c["data_json"] or {})
+        if about:
+            print(about + "\n" + "-" * 70)
         print(c["body"])
         print("\n[ Save ] [ Skip ] [ More ]")
     if d["card_ids"]:

@@ -44,8 +44,9 @@ class FetchResult:
 # ---------- politeness ----------
 
 class HostLimiter:
-    def __init__(self, gap: float):
+    def __init__(self, gap: float, host_gaps: dict[str, float] | None = None):
         self.gap = gap
+        self.host_gaps = host_gaps or {}
         self._next: dict[str, float] = {}
         self._lock = threading.Lock()
 
@@ -53,7 +54,7 @@ class HostLimiter:
         host = urlsplit(url).hostname or ""
         with self._lock:
             slot = max(time.monotonic(), self._next.get(host, 0.0))
-            self._next[host] = slot + self.gap
+            self._next[host] = slot + self.host_gaps.get(host, self.gap)
         delay = slot - time.monotonic()
         if delay > 0:
             time.sleep(delay)
@@ -126,13 +127,31 @@ def _fetch_rss_plain(client, limiter, src, since, state) -> FetchResult:
     return FetchResult(_parse_feed(r.content, src, since), r.headers.get("etag"), r.headers.get("last-modified"))
 
 
-def fetch_gnews(client, limiter, src, since, state) -> FetchResult:
-    q = src["url"]
-    url = "https://news.google.com/rss/search?" + urlencode({"q": q, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+GNEWS_RETRY_AFTER_S = 20
+
+
+def _gnews_content(client, limiter, url, conn=None) -> bytes:
+    """Google News answers 429 when one server asks too often (3 of 5 mornings in late November 2026, taking
+    the USA and YC searches with it). Wait and ask once more, then read it through Firecrawl if set up."""
     limiter.wait(url)
     r = client.get(url)
+    if r.status_code == 429:
+        time.sleep(GNEWS_RETRY_AFTER_S)
+        limiter.wait(url)
+        r = client.get(url)
+    if r.status_code == 429:
+        from scout import firecrawl
+
+        if firecrawl.available():
+            return firecrawl.scrape(conn, url, "rawHtml", kind="feed").encode()
     r.raise_for_status()
-    feed = feedparser.parse(r.content)
+    return r.content
+
+
+def fetch_gnews(client, limiter, src, since, state, conn=None) -> FetchResult:
+    q = src["url"]
+    url = "https://news.google.com/rss/search?" + urlencode({"q": q, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+    feed = feedparser.parse(_gnews_content(client, limiter, url, conn))
     items = []
     for e in feed.entries:
         dt = _entry_time(e)
@@ -205,6 +224,43 @@ def fetch_yc(client, limiter, src, since, state, conn=None) -> FetchResult:
     return FetchResult(items)
 
 
+YC_LAUNCHES = "https://www.ycombinator.com/launches"
+YC_LAUNCH_PAGES = 3  # 20 launches a page, newest first; YC posts roughly 1-15 a day
+
+
+def fetch_yc_launches(client, limiter, src, since, state, conn=None) -> FetchResult:
+    """Launch YC: YC companies announcing a product, with the founders' own write-up of what it does and how.
+    The page answers JSON to plain readers. Items are structured like yc_oss ones, so they skip extraction."""
+    items = []
+    for page in range(YC_LAUNCH_PAGES):
+        limiter.wait(YC_LAUNCHES)
+        hits = client.get(YC_LAUNCHES, params={"page": page}).json().get("hits", [])
+        fresh = [h for h in hits if h.get("created_at")
+                 and datetime.fromisoformat(h["created_at"].replace("Z", "+00:00")) >= since]
+        for h in fresh:
+            co = h.get("company") or {}
+            if not co.get("name"):
+                continue
+            body = ""
+            try:
+                limiter.wait(YC_LAUNCHES)
+                body = client.get(f"{YC_LAUNCHES}/{h['slug']}").json().get("body") or ""
+            except Exception:
+                pass  # the tagline alone still makes a usable item
+            dt = datetime.fromisoformat(h["created_at"].replace("Z", "+00:00"))
+            tagline = clean_text(h.get("tagline"), 300)
+            items.append(RawItem(
+                src["id"], f"{YC_LAUNCHES}/{h['slug']}",
+                clean_text(f"{co['name']} (YC {co.get('batch')}) launches: {h.get('title') or tagline}", 400),
+                clean_text(body, 4000) or tagline, dt, kind="yc",
+                raw={"name": co["name"], "website": co.get("url"), "one_liner": tagline, "batch": co.get("batch"),
+                     "industries": co.get("tags") or [co.get("industry")], "regions": [],
+                     "launch_title": h.get("title"), "votes": h.get("total_vote_count") or 0}))
+        if len(fresh) < len(hits):
+            break  # reached launches older than the lookback window
+    return FetchResult(items)
+
+
 TRUSTMRR_MAX_PER_DAY = 40  # raised from 20 with the service track (2026-11-22)
 TRUSTMRR_MIN_30D_USD = 300  # keep only startups with real traction
 
@@ -264,6 +320,8 @@ def _fetcher(src):
         return fetch_hn
     if src["kind"] == "api" and src["id"] == "yc_oss":
         return fetch_yc
+    if src["kind"] == "api" and src["id"] == "yc_launches":
+        return fetch_yc_launches
     return FETCHERS.get(src["kind"])
 
 
@@ -293,7 +351,8 @@ def store_items(conn, items: list[RawItem]) -> int:
 def collect(conn, lookback_hours: float | None = None, only: list[str] | None = None, workers: int = 8) -> dict:
     sync_sources_table(conn)
     since = datetime.now(timezone.utc) - timedelta(hours=lookback_hours or source_defaults()["lookback_hours"])
-    limiter = HostLimiter(source_defaults()["min_seconds_between_requests_same_host"])
+    d = source_defaults()
+    limiter = HostLimiter(d["min_seconds_between_requests_same_host"], d.get("seconds_between_requests_by_host"))
     from scout import firecrawl
 
     active = [s for s in sources("active") if _fetcher(s) and (not only or s["id"] in only)
@@ -306,7 +365,8 @@ def collect(conn, lookback_hours: float | None = None, only: list[str] | None = 
         def one(src):
             try:
                 fn = _fetcher(src)
-                kwargs = {"conn": conn} if fn in (fetch_yc, fetch_trustmrr, fetch_rss) else {}
+                kwargs = {"conn": conn} if fn in (fetch_yc, fetch_yc_launches, fetch_trustmrr, fetch_rss,
+                                                  fetch_gnews) else {}
                 res = fn(client, limiter, src, since, state.get(src["id"], {}), **kwargs)
                 with lock:
                     n_new = store_items(conn, res.items)

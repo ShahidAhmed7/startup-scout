@@ -151,8 +151,20 @@ class CardUpdate(BaseModel):  # after research, only these two may change
     note: str  # "" if nothing changed
 
 
+class StartupProfile(BaseModel):
+    """What the funded startup itself is, from its website and the news (owner, 2026-12-01: "I want to learn
+    about the startup: what they do, how they do it"). Every field is fact-gated; "unknown" when not stated."""
+    what_they_do: str  # 2 or 3 sentences: the product and the problem it solves
+    how_it_works: str  # 2-4 sentences: how the product works and how a customer uses it
+    customers: str  # 1-2 sentences: who uses and pays for it; named customers only if stated
+    business_model: str  # 1-2 sentences: how it makes money, plans and prices only if stated
+    team_and_traction: str  # 1-2 sentences: founders, founded, headquarters, team, usage or revenue numbers
+    funding: str  # 1-2 sentences: this round, investors and what the money is for
+
+
 class Card(BaseModel):
     one_liner: str  # the idea for THIS card's market, max 15 words
+    profile: StartupProfile
     what_they_do: str  # fact: 1-2 sentences
     evidence: str  # fact: traction, investors, why funded; "unknown" if none
     bangladesh_play: str  # 2-4 sentences
